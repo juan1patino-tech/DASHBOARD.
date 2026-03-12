@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard de Seguimiento PQRs</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+    <!-- Leaflet (Mapas) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.heat/0.2.0/leaflet-heat.js"></script>
+
+    <!-- Apache ECharts -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.5.0/echarts.min.js"></script>
+
+    <!-- PapaParse (CSV Reader) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+
+    <!-- jQuery & DataTables -->
+    <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <link rel="stylesheet" href="https://cdn.datatables.net/1.13.7/css/jquery.dataTables.min.css" />
+    <script src="https://cdn.datatables.net/1.13.7/js/jquery.dataTables.min.js"></script>
+
+    <!-- Export Libraries -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+
+    <style>
+        /* Estilos personalizados y ajustes para exportación */
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f3f4f6; }
+        .kpi-card { transition: all 0.3s ease; cursor: pointer; }
+        .kpi-card:hover { transform: translateY(-5px); box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1); }
+        .chart-container { min-height: 380px; width: 100%; }
+        .map-container { min-height: 400px; width: 100%; border-radius: 0.5rem; z-index: 10; }
+        
+        /* Ocultar elementos al exportar a PDF */
+        .pdf-hide { display: block; }
+        .pdf-exporting .pdf-hide { display: none !important; }
+        .pdf-exporting body { background-color: white; }
+        .pdf-exporting .shadow-sm { box-shadow: none; border: 1px solid #e5e7eb; }
+
+        /* Estilos Mini-pie para mapa Leaflet */
+        .pie-marker { border-radius: 50%; border: 2px solid white; box-shadow: 0 0 4px rgba(0,0,0,0.5); }
+        
+        /* Scrollbar styling */
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    </style>
+</head>
+<body class="text-gray-800">
+
+    <div id="dashboard-container" class="max-w-[100vw] overflow-x-hidden p-4 md:p-6 space-y-6">
+        
+        <!-- ENCABEZADO -->
+        <header class="flex flex-col md:flex-row justify-between items-center bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+            <div class="flex-1">
+                <h1 class="text-2xl md:text-3xl font-bold text-gray-800 uppercase tracking-wide">
+                    Base de datos de control y seguimiento a oficios y PQRs
+                </h1>
+                <h2 class="text-lg md:text-xl font-semibold text-blue-600 mt-1">
+                    Dirección de Parques - 2026
+                </h2>
+                <p class="text-sm text-gray-500 mt-2 flex items-center gap-2">
+                    <i class="fa-solid fa-clock-rotate-left"></i> Última actualización: <span id="last-update" class="font-medium">Cargando...</span>
+                    <span class="bg-green-100 text-green-700 px-2 py-0.5 rounded-full text-xs font-bold animate-pulse">EN VIVO</span>
+                </p>
+            </div>
+            <div class="mt-4 md:mt-0 flex flex-col items-end gap-4">
+                <img src="https://www.pereira.gov.co/NuestraAlcaldia/Escudo/Escudo%20Alcaldia%20de%20Pereira.png" alt="Alcaldía de Pereira" class="h-20 object-contain">
+                <div class="flex gap-2 pdf-hide">
+                    <button onclick="exportExcel()" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 shadow-sm">
+                        <i class="fa-solid fa-file-excel"></i> Excel
+                    </button>
+                    <button onclick="exportPDF()" class="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 shadow-sm">
+                        <i class="fa-solid fa-file-pdf"></i> PDF
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- PANEL DE FILTROS -->
+        <section class="bg-white p-5 rounded-xl shadow-sm border border-gray-100 pdf-hide">
+            <div class="flex items-center gap-2 mb-4">
+                <i class="fa-solid fa-filter text-blue-500"></i>
+                <h3 class="font-semibold text-gray-700 text-lg">Filtros Dinámicos Integrados</h3>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+                <div>
+                    <label class="block text-xs font-semibold text-gray-500 uppercase mb-1">Comuna</label>
+                    <select id="filter-comuna" class="w-full bg-gray-50 border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-gray-500 uppercase mb-1">Responsable</label>
+                    <select id="filter-responsable" class="w-full bg-gray-50 border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-gray-500 uppercase mb-1">Estado</label>
+                    <select id="filter-estado" class="w-full bg-gray-50 border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-gray-500 uppercase mb-1">Categoría</label>
+                    <select id="filter-categoria" class="w-full bg-gray-50 border border-gray-200 rounded-lg p-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                </div>
+                <div class="flex items-end">
+                    <button onclick="resetFilters()" class="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold p-2.5 rounded-lg text-sm transition flex justify-center items-center gap-2 border border-gray-200">
+                        <i class="fa-solid fa-eraser"></i> Limpiar Filtros
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- KPIS (Tarjetas) -->
+        <section class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
+            <!-- Total -->
+            <div onclick="showModal('Total')" class="kpi-card bg-blue-50 border border-blue-100 rounded-xl p-4 flex flex-col items-center justify-center text-center relative overflow-hidden group">
+                <div class="absolute -right-4 -top-4 opacity-10 group-hover:scale-110 transition"><i class="fa-solid fa-hashtag text-6xl text-blue-900"></i></div>
+                <p class="text-xs font-bold text-blue-600 uppercase mb-1 z-10">Total Radicados</p>
+                <h3 id="kpi-total" class="text-3xl font-extrabold text-blue-900 z-10">0</h3>
+            </div>
+            
+            <!-- Programados SI -->
+            <div onclick="showModal('Programado SI')" class="kpi-card bg-emerald-50 border border-emerald-100 rounded-xl p-4 flex flex-col items-center justify-center text-center relative overflow-hidden group">
+                <div class="absolute -right-4 -top-4 opacity-10 group-hover:scale-110 transition"><i class="fa-solid fa-calendar-check text-6xl text-emerald-900"></i></div>
+                <p class="text-xs font-bold text-emerald-600 uppercase mb-1 z-10">Programados SI</p>
+                <h3 id="kpi-prog-si" class="text-3xl font-extrabold text-emerald-900 z-10">0</h3>
+            </div>
+            
+            <!-- Programados NO -->
+            <div onclick="showModal('Programado NO')" class="kpi-card bg-rose-50 border border-rose-100 rounded-xl p-4 flex flex-col items-center justify-center text-center relative overflow-hidden group">
+                <div class="absolute -right-4 -top-4 opacity-10 group-hover:scale-110 transition"><i class="fa-solid fa-calendar-xmark text-6xl text-rose-900"></i></div>
+                <p class="text-xs font-bold text-rose-600 uppercase mb-1 z-10">Programados NO</p>
+                <h3 id="kpi-prog-no" class="text-3xl font-extrabold text-rose-900 z-10">0</h3>
+            </div>
+
+            <!-- Ejecutados SI -->
+            <div onclick="showModal('Ejecutado SI')" class="kpi-card bg-teal-50 border border-teal-100 rounded-xl p-4 flex flex-col items-center justify-center text-center relative overflow-hidden group">
+                <div class="absolute -right-4 -top-4 opacity-10 group-hover:scale-110 transition"><i class="fa-solid fa-clipboard-check text-6xl text-teal-900"></i></div>
+                <p class="text-xs font-bold text-teal-600 uppercase mb-1 z-10">Ejecutados SI</p>
+                <h3 id="kpi-ejec-si" class="text-3xl font-extrabold text-teal-900 z-10">0</h3>
+            </div>
+
+            <!-- Ejecutados NO -->
+            <div onclick="showModal('Ejecutado NO')" class="kpi-card bg-orange-50 border border-orange-100 rounded-xl p-4 flex flex-col items-center justify-center text-center relative overflow-hidden group">
+                <div class="absolute -right-4 -top-4 opacity-10 group-hover:scale-110 transition"><i class="fa-solid fa-clipboard-question text-6xl text-orange-900"></i></div>
+                <p class="text-xs font-bold text-orange-600 uppercase mb-1 z-10">Ejecutados NO</p>
+                <h3 id="kpi-ejec-no" class="text-3xl font-extrabold text-orange-900 z-10">0</h3>
+            </div>
+
+            <!-- Notificados SI -->
+            <div onclick="showModal('Notificado SI')" class="kpi-card bg-purple-50 border border-purple-100 rounded-xl p-4 flex flex-col items-center justify-center text-center relative overflow-hidden group">
+                <div class="absolute -right-4 -top-4 opacity-10 group-hover:scale-110 transition"><i class="fa-solid fa-bell text-6xl text-purple-900"></i></div>
+                <p class="text-xs font-bold text-purple-600 uppercase mb-1 z-10">Notificados SI</p>
+                <h3 id="kpi-notif-si" class="text-3xl font-extrabold text-purple-900 z-10">0</h3>
+            </div>
+
+            <!-- Notificados NO -->
+            <div onclick="showModal('Notificado NO')" class="kpi-card bg-pink-50 border border-pink-100 rounded-xl p-4 flex flex-col items-center justify-center text-center relative overflow-hidden group">
+                <div class="absolute -right-4 -top-4 opacity-10 group-hover:scale-110 transition"><i class="fa-solid fa-bell-slash text-6xl text-pink-900"></i></div>
+                <p class="text-xs font-bold text-pink-600 uppercase mb-1 z-10">Notificados NO</p>
+                <h3 id="kpi-notif-no" class="text-3xl font-extrabold text-pink-900 z-10">0</h3>
+            </div>
+        </section>
+
+        <!-- MAPAS -->
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-100 relative">
+                <h3 class="font-bold text-gray-700 mb-4 flex items-center gap-2"><i class="fa-solid fa-fire text-orange-500"></i> Mapa de Calor (Concentración de PQR)</h3>
+                <div id="map-heat" class="map-container z-0"></div>
+            </div>
+            <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-100 relative">
+                <h3 class="font-bold text-gray-700 mb-4 flex items-center gap-2"><i class="fa-solid fa-circle-dot text-blue-500"></i> Mapa de Burbujas (Ejecutados SI/NO)</h3>
+                <div class="text-xs mb-2 flex gap-4">
+                    <span class="flex items-center gap-1"><span class="w-3 h-3 bg-teal-500 rounded-full inline-block"></span> Ejecutado SI</span>
+                    <span class="flex items-center gap-1"><span class="w-3 h-3 bg-orange-500 rounded-full inline-block"></span> Ejecutado NO</span>
+                </div>
+                <div id="map-bubble" class="map-container z-0"></div>
+            </div>
+        </section>
+
+        <!-- GRÁFICOS PRINCIPALES (PIE + LÍNEA DE TIEMPO) -->
+        <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
+                <h3 class="font-bold text-gray-700 mb-2"><i class="fa-solid fa-chart-pie text-indigo-500 mr-2"></i>Clases de Actividades</h3>
+                <div id="chart-actividades" class="chart-container"></div>
+            </div>
+            <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
+                <h3 class="font-bold text-gray-700 mb-2"><i class="fa-solid fa-users text-indigo-500 mr-2"></i>Radicados por Responsable</h3>
+                <div id="chart-responsables" class="chart-container"></div>
+            </div>
+            <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
+                <h3 class="font-bold text-gray-700 mb-2"><i class="fa-solid fa-chart-line text-indigo-500 mr-2"></i>Línea de Tiempo (PQR por Fecha)</h3>
+                <div id="chart-timeline" class="chart-container"></div>
+            </div>
+        </section>
+
+        <!-- GRÁFICOS DE BARRAS (SI vs NO) y RANKING -->
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
+                <h3 class="font-bold text-gray-700 mb-2"><i class="fa-solid fa-chart-bar text-teal-500 mr-2"></i>Ejecutados (SI vs NO) por Comuna</h3>
+                <div id="chart-ejec-comuna" class="chart-container h-[500px]"></div>
+            </div>
+            <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
+                <h3 class="font-bold text-gray-700 mb-2"><i class="fa-solid fa-chart-bar text-emerald-500 mr-2"></i>Programados (SI vs NO) por Comuna</h3>
+                <div id="chart-prog-comuna" class="chart-container h-[500px]"></div>
+            </div>
+        </section>
+        
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
+                <h3 class="font-bold text-gray-700 mb-2"><i class="fa-solid fa-chart-bar text-purple-500 mr-2"></i>Notificados (SI vs NO) por Responsable</h3>
+                <div id="chart-notif-resp" class="chart-container h-[500px]"></div>
+            </div>
+            <div class="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
+                <h3 class="font-bold text-gray-700 mb-2"><i class="fa-solid fa-trophy text-yellow-500 mr-2"></i>Ranking de Responsables (Total Radicados)</h3>
+                <div id="chart-ranking" class="chart-container h-[500px]"></div>
+            </div>
+        </section>
+
+        <!-- TABLA DE DATOS -->
+        <section class="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
+            <h3 class="font-bold text-gray-700 mb-4"><i class="fa-solid fa-table text-blue-500 mr-2"></i>Consolidado de Datos</h3>
+            <div class="overflow-x-auto">
+                <table id="data-table" class="display w-full text-sm text-left text-gray-600">
+                    <thead class="bg-gray-50 text-gray-700 uppercase text-xs">
+                        <tr>
+                            <th>Radicado</th>
+                            <th>Fecha</th>
+                            <th>Comuna</th>
+                            <th>Categoría</th>
+                            <th>Actividad</th>
+                            <th>Responsable</th>
+                            <th>Estado</th>
+                            <th>Programado</th>
+                            <th>Ejecutado</th>
+                            <th>Notificado</th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </section>
+
+    </div>
+
+    <!-- MODAL EMERGENTE -->
+    <div id="kpi-modal" class="fixed inset-0 bg-black bg-opacity-50 z-50 hidden flex items-center justify-center p-4 backdrop-blur-sm">
+        <div class="bg-white rounded-xl shadow-2xl w-full max-w-4xl max-h-[80vh] flex flex-col transform transition-all">
+            <div class="flex justify-between items-center p-5 border-b border-gray-100 bg-gray-50 rounded-t-xl">
+                <h3 id="modal-title" class="text-xl font-bold text-gray-800 flex items-center gap-2"></h3>
+                <button onclick="closeModal()" class="text-gray-400 hover:text-red-500 transition">
+                    <i class="fa-solid fa-xmark text-2xl"></i>
+                </button>
+            </div>
+            <div class="p-5 overflow-y-auto flex-1">
+                <p class="text-sm text-gray-500 mb-3">Se encontraron <strong id="modal-count">0</strong> registros.</p>
+                <div class="overflow-x-auto border border-gray-200 rounded-lg">
+                    <table class="w-full text-sm text-left text-gray-600">
+                        <thead class="bg-gray-100 text-gray-700 uppercase text-xs">
+                            <tr>
+                                <th class="p-3">Radicado</th>
+                                <th class="p-3">Comuna</th>
+                                <th class="p-3">Responsable</th>
+                                <th class="p-3">Actividad</th>
+                            </tr>
+                        </thead>
+                        <tbody id="modal-table-body" class="divide-y divide-gray-100">
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+<script>
+    // URL del CSV público proporcionado
+    const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQZE1UTUqHP-J8R_rTLcaFHDT8vWmvs3qxLMFUzVfxVy4UIcT9jE9EO4a5oXK6h8Qw42emOVElZJD8a/pub?gid=189596626&single=true&output=csv";
+
+    // Variables globales
+    let rawData = [];
+    let filteredData = [];
+    let dataTableInstance = null;
+    let maps = { heat: null, bubble: null };
+    let layers = { heat: null, bubble: null };
+    
+    // Instancias de ECharts
+    let charts = {};
+
+    // Coordenadas simuladas para comunas de Pereira
+    const COORDENADAS_COMUNAS = {
+        "centro": [4.813, -75.694], "cuba": [4.792, -75.725], "san nicolas": [4.808, -75.700],
+        "boston": [4.802, -75.698], "universidad": [4.795, -75.690], "poblado": [4.788, -75.692],
+        "ferrocarril": [4.811, -75.703], "san joaquin": [4.805, -75.715], "villa santana": [4.815, -75.680],
+        "oriente": [4.820, -75.685], "consota": [4.785, -75.730], "del cafe": [4.800, -75.740],
+        "olimpica": [4.805, -75.705], "san mateo": [4.810, -75.690], "perla del otun": [4.825, -75.695],
+        "el oso": [4.780, -75.720], "rio otun": [4.830, -75.710], "default": [4.811, -75.698]
+    };
+
+    // Funciones de utilidad para limpieza de strings
+    const normalizeString = (str) => {
+        if (!str) return "";
+        return str.toString().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+    };
+    
+    const isYes = (val) => normalizeString(val) === 'si';
+    const isNo = (val) => normalizeString(val) === 'no';
+
+    // Función para encontrar el nombre exacto de la columna en el objeto parseado (esquiva diferencias de formato)
+    function findKey(obj, searchStr) {
+        const keys = Object.keys(obj);
+        for(let key of keys) {
+            if (normalizeString(key).includes(searchStr)) return key;
+        }
+        return null;
+    }
+
+    // Inicialización al cargar la página
+    document.addEventListener("DOMContentLoaded", () => {
+        initMaps();
+        initCharts();
+        fetchData();
+        
+        // Auto-actualización cada 60 segundos
+        setInterval(fetchData, 60000);
+
+        // Listeners para filtros
+        ['comuna', 'responsable', 'estado', 'categoria'].forEach(f => {
+            document.getElementById(`filter-${f}`).addEventListener('change', applyFilters);
+        });
+
+        // Resize charts on window resize
+        window.addEventListener('resize', () => {
+            Object.values(charts).forEach(c => c && c.resize());
+        });
+    });
+
+    // 1. CARGA DE DATOS (FETCH CSV)
+    function fetchData() {
+        Papa.parse(CSV_URL, {
+            download: true,
+            header: true,
+            skipEmptyLines: true,
+            complete: function(results) {
+                const data = results.data;
+                // Formatear y asegurar que tenemos las columnas necesarias (mapeo dinámico)
+                rawData = data.map(row => {
+                    return {
+                        _original: row,
+                        radicado: row[findKey(row, "radicado")] || "N/A",
+                        comuna: row[findKey(row, "comuna")] || "N/A",
+                        actividad: row[findKey(row, "actividad")] || row[findKey(row, "clase")] || "N/A",
+                        categoria: row[findKey(row, "categoria")] || "N/A",
+                        estado: row[findKey(row, "estado")] || "N/A",
+                        fecha: row[findKey(row, "fecha")] || "N/A",
+                        responsable: row[findKey(row, "responsable")] || "N/A",
+                        programado: row[findKey(row, "programad")] || "NO",
+                        ejecutado: row[findKey(row, "ejecutad")] || "NO",
+                        notificado: row[findKey(row, "notificad")] || "NO"
+                    };
+                });
+                
+                document.getElementById('last-update').innerText = new Date().toLocaleTimeString('es-CO');
+                
+                populateFilters();
+                filteredData = [...rawData];
+                updateDashboard();
+            },
+            error: function(err) {
+                console.error("Error al cargar el CSV: ", err);
+                alert("Hubo un error al cargar los datos desde Google Sheets. Verifica el enlace o los permisos.");
+            }
+        });
+    }
+
+    // 2. FILTROS Y CONTROLES
+    function populateFilters() {
+        const getUnique = (key) => ["Todos", ...new Set(rawData.map(d => d[key]).filter(v => v !== "N/A"))].sort();
+        
+        const populateSelect = (id, options) => {
+            const select = document.getElementById(id);
+            const currentVal = select.value;
+            select.innerHTML = options.map(o => `<option value="${o}">${o}</option>`).join('');
+            if(options.includes(currentVal)) select.value = currentVal;
+        };
+
+        populateSelect('filter-comuna', getUnique('comuna'));
+        populateSelect('filter-responsable', getUnique('responsable'));
+        populateSelect('filter-estado', getUnique('estado'));
+        populateSelect('filter-categoria', getUnique('categoria'));
+    }
+
+    function applyFilters() {
+        const fComuna = document.getElementById('filter-comuna').value;
+        const fResponsable = document.getElementById('filter-responsable').value;
+        const fEstado = document.getElementById('filter-estado').value;
+        const fCategoria = document.getElementById('filter-categoria').value;
+
+        filteredData = rawData.filter(d => {
+            return (fComuna === "Todos" || d.comuna === fComuna) &&
+                   (fResponsable === "Todos" || d.responsable === fResponsable) &&
+                   (fEstado === "Todos" || d.estado === fEstado) &&
+                   (fCategoria === "Todos" || d.categoria === fCategoria);
+        });
+
+        updateDashboard();
+    }
+
+    function resetFilters() {
+        ['comuna', 'responsable', 'estado', 'categoria'].forEach(f => {
+            document.getElementById(`filter-${f}`).value = "Todos";
+        });
+        applyFilters();
+    }
+
+    // 3. ACTUALIZACIÓN GLOBAL DEL DASHBOARD
+    function updateDashboard() {
+        updateKPIs();
+        updateTable();
+        updateCharts();
+        updateMaps();
+    }
+
+    // 4. LÓGICA DE KPIs (Cálculos dinámicos)
+    function updateKPIs() {
+        const total = filteredData.length;
+        const progSi = filteredData.filter(d => isYes(d.programado)).length;
+        const progNo = filteredData.filter(d => isNo(d.programado)).length;
+        const ejecSi = filteredData.filter(d => isYes(d.ejecutado)).length;
+        const ejecNo = filteredData.filter(d => isNo(d.ejecutado)).length;
+        const notifSi = filteredData.filter(d => isYes(d.notificado)).length;
+        const notifNo = filteredData.filter(d => isNo(d.notificado)).length;
+
+        // Animación de conteo suave
+        animateValue("kpi-total", total);
+        animateValue("kpi-prog-si", progSi);
+        animateValue("kpi-prog-no", progNo);
+        animateValue("kpi-ejec-si", ejecSi);
+        animateValue("kpi-ejec-no", ejecNo);
+        animateValue("kpi-notif-si", notifSi);
+        animateValue("kpi-notif-no", notifNo);
+    }
+
+    function animateValue(id, end, duration = 1000) {
+        const obj = document.getElementById(id);
+        const start = parseInt(obj.innerText.replace(/,/g, '')) || 0;
+        let startTimestamp = null;
+        const step = (timestamp) => {
+            if (!startTimestamp) startTimestamp = timestamp;
+            const progress = Math.min((timestamp - startTimestamp) / duration, 1);
+            obj.innerHTML = Math.floor(progress * (end - start) + start).toLocaleString();
+            if (progress < 1) {
+                window.requestAnimationFrame(step);
+            }
+        };
+        window.requestAnimationFrame(step);
+    }
+
+    // 5. LÓGICA DE TABLA DE DATOS (DataTables)
+    function updateTable() {
+        if (dataTableInstance) {
+            dataTableInstance.destroy();
+        }
+        
+        const tbody = document.querySelector("#data-table tbody");
+        tbody.innerHTML = filteredData.map(d => `
+            <tr>
+                <td class="font-medium text-gray-900">${d.radicado}</td>
+                <td>${d.fecha}</td>
+                <td>${d.comuna}</td>
+                <td>${d.categoria}</td>
+                <td class="truncate max-w-xs" title="${d.actividad}">${d.actividad}</td>
+                <td>${d.responsable}</td>
+                <td><span class="px-2 py-1 rounded-full text-xs font-semibold ${d.estado.toLowerCase().includes('cerrad') ? 'bg-red-100 text-red-700' : 'bg-blue-100 text-blue-700'}">${d.estado}</span></td>
+                <td class="${isYes(d.programado) ? 'text-green-600 font-bold' : 'text-red-600'}">${d.programado.toUpperCase()}</td>
+                <td class="${isYes(d.ejecutado) ? 'text-green-600 font-bold' : 'text-red-600'}">${d.ejecutado.toUpperCase()}</td>
+                <td class="${isYes(d.notificado) ? 'text-green-600 font-bold' : 'text-red-600'}">${d.notificado.toUpperCase()}</td>
+            </tr>
+        `).join('');
+
+        dataTableInstance = $('#data-table').DataTable({
+            language: { url: '//cdn.datatables.net/plug-ins/1.13.7/i18n/es-ES.json' },
+            pageLength: 5,
+            lengthMenu: [5, 10, 25, 50],
+            order: [[1, "desc"]], // Ordenar por fecha por defecto
+            responsive: true
+        });
+    }
+
+    // 6. LÓGICA DE MODAL PARA KPIs
+    function showModal(tipo) {
+        let list = [];
+        let icon = "", color = "";
+
+        switch(tipo) {
+            case 'Total': list = filteredData; icon="fa-hashtag"; color="text-blue-600"; break;
+            case 'Programado SI': list = filteredData.filter(d => isYes(d.programado)); icon="fa-calendar-check"; color="text-emerald-600"; break;
+            case 'Programado NO': list = filteredData.filter(d => isNo(d.programado)); icon="fa-calendar-xmark"; color="text-rose-600"; break;
+            case 'Ejecutado SI': list = filteredData.filter(d => isYes(d.ejecutado)); icon="fa-clipboard-check"; color="text-teal-600"; break;
+            case 'Ejecutado NO': list = filteredData.filter(d => isNo(d.ejecutado)); icon="fa-clipboard-question"; color="text-orange-600"; break;
+            case 'Notificado SI': list = filteredData.filter(d => isYes(d.notificado)); icon="fa-bell"; color="text-purple-600"; break;
+            case 'Notificado NO': list = filteredData.filter(d => isNo(d.notificado)); icon="fa-bell-slash"; color="text-pink-600"; break;
+        }
+
+        document.getElementById('modal-title').innerHTML = `<i class="fa-solid ${icon} ${color}"></i> Detalle: ${tipo}`;
+        document.getElementById('modal-count').innerText = list.length;
+        
+        const tbody = document.getElementById('modal-table-body');
+        tbody.innerHTML = list.map(d => `
+            <tr class="hover:bg-gray-50">
+                <td class="p-3 font-semibold text-gray-800">${d.radicado}</td>
+                <td class="p-3 text-gray-600">${d.comuna}</td>
+                <td class="p-3 text-gray-600">${d.responsable}</td>
+                <td class="p-3 text-gray-500 truncate max-w-[200px]" title="${d.actividad}">${d.actividad}</td>
+            </tr>
+        `).join('');
+
+        document.getElementById('kpi-modal').classList.remove('hidden');
+    }
+
+    function closeModal() {
+        document.getElementById('kpi-modal').classList.add('hidden');
+    }
+
+    // Cerrar modal al hacer clic afuera
+    document.getElementById('kpi-modal').addEventListener('click', (e) => {
+        if(e.target === document.getElementById('kpi-modal')) closeModal();
+    });
+
+    // 7. INICIALIZACIÓN DE GRÁFICOS (ECharts)
+    function initCharts() {
+        charts.act = echarts.init(document.getElementById('chart-actividades'));
+        charts.resp = echarts.init(document.getElementById('chart-responsables'));
+        charts.ejecCom = echarts.init(document.getElementById('chart-ejec-comuna'));
+        charts.progCom = echarts.init(document.getElementById('chart-prog-comuna'));
+        charts.notifResp = echarts.init(document.getElementById('chart-notif-resp'));
+        charts.timeline = echarts.init(document.getElementById('chart-timeline'));
+        charts.ranking = echarts.init(document.getElementById('chart-ranking'));
+    }
+
+    // 8. ACTUALIZACIÓN DE GRÁFICOS
+    function updateCharts() {
+        // --- Helpers de Agrupación ---
+        const groupBy = (array, key) => {
+            return array.reduce((result, currentValue) => {
+                (result[currentValue[key]] = result[currentValue[key]] || []).push(currentValue);
+                return result;
+            }, {});
+        };
+
+        const countValues = (arr, key) => {
+            const grouped = groupBy(arr, key);
+            return Object.keys(grouped).map(k => ({ name: k, value: grouped[k].length })).sort((a,b)=> b.value - a.value);
+        };
+
+        // --- Gráfico 1: Pie Actividades ---
+        const actData = countValues(filteredData, 'actividad');
+        charts.act.setOption({
+            tooltip: { trigger: 'item' },
+            legend: { type: 'scroll', orient: 'vertical', right: '0%', top: 'center', textStyle: { fontSize: 10 } },
+            series: [{
+                name: 'Actividad', type: 'pie', radius: ['40%', '70%'], center: ['35%', '50%'],
+                avoidLabelOverlap: false,
+                itemStyle: { borderRadius: 5, borderColor: '#fff', borderWidth: 2 },
+                label: { show: false, position: 'center' },
+                labelLine: { show: false },
+                data: actData
+            }]
+        });
+
+        // --- Gráfico 2: Pie Responsables ---
+        const respData = countValues(filteredData, 'responsable');
+        charts.resp.setOption({
+            tooltip: { trigger: 'item' },
+            legend: { type: 'scroll', orient: 'vertical', right: '0%', top: 'center', textStyle: { fontSize: 10 } },
+            series: [{
+                name: 'Responsable', type: 'pie', radius: '70%', center: ['35%', '50%'],
+                data: respData,
+                emphasis: { itemStyle: { shadowBlur: 10, shadowOffsetX: 0, shadowColor: 'rgba(0, 0, 0, 0.5)' } }
+            }]
+        });
+
+        // --- Función helper para Gráficos de Barras SI vs NO ---
+        const createBarOptions = (categoryKey, evalKey, colorSi, colorNo) => {
+            const categories = [...new Set(filteredData.map(d => d[categoryKey]))].sort();
+            
+            const dataSeries = categories.map(cat => {
+                const items = filteredData.filter(d => d[categoryKey] === cat);
+                const si = items.filter(d => isYes(d[evalKey])).length;
+                const no = items.filter(d => isNo(d[evalKey])).length;
+                const total = si + no;
+                return { 
+                    cat, 
+                    si: { value: si, pct: total ? ((si/total)*100).toFixed(1) : 0 }, 
+                    no: { value: no, pct: total ? ((no/total)*100).toFixed(1) : 0 }
+                };
+            });
+
+            return {
+                tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+                legend: { data: ['SI', 'NO'] },
+                grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
+                xAxis: { type: 'value' },
+                yAxis: { type: 'category', data: dataSeries.map(d => d.cat), axisLabel: { interval: 0, width: 120, overflow: 'break' } },
+                series: [
+                    {
+                        name: 'SI', type: 'bar', stack: 'total', label: { show: true, formatter: (p) => p.value > 0 ? `${p.value} (${dataSeries[p.dataIndex].si.pct}%)` : '' },
+                        itemStyle: { color: colorSi }, data: dataSeries.map(d => d.si.value)
+                    },
+                    {
+                        name: 'NO', type: 'bar', stack: 'total', label: { show: true, formatter: (p) => p.value > 0 ? `${p.value} (${dataSeries[p.dataIndex].no.pct}%)` : '' },
+                        itemStyle: { color: colorNo }, data: dataSeries.map(d => d.no.value)
+                    }
+                ]
+            };
+        };
+
+        // --- Gráfico 3: Ejecutados por Comuna ---
+        charts.ejecCom.setOption(createBarOptions('comuna', 'ejecutado', '#14b8a6', '#f97316'));
+
+        // --- Gráfico 4: Programados por Comuna ---
+        charts.progCom.setOption(createBarOptions('comuna', 'programado', '#10b981', '#f43f5e'));
+
+        // --- Gráfico 5: Notificados por Responsable ---
+        charts.notifResp.setOption(createBarOptions('responsable', 'notificado', '#a855f7', '#ec4899'));
+
+        // --- Gráfico 6: Línea de tiempo (PQR por Fecha) ---
+        // Asumiendo formato de fecha variable, extraemos mes-año si es posible
+        const timeDataMap = {};
+        filteredData.forEach(d => {
+            let dateStr = d.fecha;
+            if(dateStr && dateStr !== "N/A"){
+                // Intento básico de extraer un periodo (simplificación)
+                const parts = dateStr.split(/[-/]/);
+                let period = dateStr;
+                if(parts.length >= 2) {
+                    period = parts.length === 3 ? `${parts[1]}/${parts[2]}` : dateStr; // formato mm/yyyy o similar
+                }
+                timeDataMap[period] = (timeDataMap[period] || 0) + 1;
+            }
+        });
+        const timeKeys = Object.keys(timeDataMap).sort();
+        charts.timeline.setOption({
+            tooltip: { trigger: 'axis' },
+            xAxis: { type: 'category', data: timeKeys, boundaryGap: false },
+            yAxis: { type: 'value' },
+            series: [{ data: timeKeys.map(k => timeDataMap[k]), type: 'line', smooth: true, areaStyle: { color: 'rgba(99, 102, 241, 0.2)' }, itemStyle: { color: '#6366f1' } }]
+        });
+
+        // --- Gráfico 7: Ranking Responsables (Barra Horizontal) ---
+        const rankData = [...respData].slice(0, 10).reverse(); // Top 10
+        charts.ranking.setOption({
+            tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+            grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
+            xAxis: { type: 'value' },
+            yAxis: { type: 'category', data: rankData.map(d=>d.name) },
+            series: [{ type: 'bar', data: rankData.map(d=>d.value), label: { show: true, position: 'right' }, itemStyle: { color: '#eab308' } }]
+        });
+    }
+
+    // 9. INICIALIZACIÓN Y ACTUALIZACIÓN DE MAPAS (Leaflet)
+    function initMaps() {
+        const center = [4.811, -75.698]; // Centro de Pereira
+        const tileLayerURL = 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+        const attribution = '&copy; OpenStreetMap &copy; CARTO';
+
+        maps.heat = L.map('map-heat').setView(center, 12);
+        L.tileLayer(tileLayerURL, { attribution }).addTo(maps.heat);
+
+        maps.bubble = L.map('map-bubble').setView(center, 12);
+        L.tileLayer(tileLayerURL, { attribution }).addTo(maps.bubble);
+    }
+
+    function getCoords(comuna) {
+        const key = normalizeString(comuna).replace('comuna', '').trim();
+        // Buscar coincidencia parcial
+        const matchedKey = Object.keys(COORDENADAS_COMUNAS).find(k => key.includes(k) || k.includes(key));
+        if (matchedKey) {
+            // Añadir ligera variación aleatoria para que no se superpongan exactamente
+            const c = COORDENADAS_COMUNAS[matchedKey];
+            return [c[0] + (Math.random() - 0.5) * 0.005, c[1] + (Math.random() - 0.5) * 0.005];
+        }
+        return COORDENADAS_COMUNAS["default"];
+    }
+
+    function updateMaps() {
+        // --- Heatmap ---
+        if (layers.heat) maps.heat.removeLayer(layers.heat);
+        const heatPoints = filteredData.map(d => {
+            const coords = getCoords(d.comuna);
+            return [coords[0], coords[1], 1]; // lat, lng, intensity
+        });
+        layers.heat = L.heatLayer(heatPoints, { radius: 25, blur: 15, maxZoom: 14 }).addTo(maps.heat);
+
+        // --- Bubble Map (Ejecutado SI/NO) ---
+        if (layers.bubble) maps.bubble.removeLayer(layers.bubble);
+        layers.bubble = L.layerGroup().addTo(maps.bubble);
+
+        // Agrupar por comuna para el mapa de burbujas
+        const comunaStats = {};
+        filteredData.forEach(d => {
+            const key = normalizeString(d.comuna);
+            if (!comunaStats[key]) comunaStats[key] = { si: 0, no: 0, raw: d.comuna, coords: getCoords(d.comuna) };
+            if (isYes(d.ejecutado)) comunaStats[key].si++;
+            if (isNo(d.ejecutado)) comunaStats[key].no++;
+        });
+
+        Object.values(comunaStats).forEach(stat => {
+            const total = stat.si + stat.no;
+            if (total === 0) return;
+
+            const radius = Math.max(10, Math.min(40, total * 2)); // Ajustar tamaño según volumen
+            const pctSi = (stat.si / total) * 100;
+            
+            // Crear un marcador visual simulando un mini pie chart usando conic-gradient
+            const html = `<div class="pie-marker" style="
+                width: ${radius}px; height: ${radius}px; 
+                background: conic-gradient(#14b8a6 0% ${pctSi}%, #f97316 ${pctSi}% 100%);
+            "></div>`;
+
+            const icon = L.divIcon({ html, className: '', iconSize: [radius, radius], iconAnchor: [radius/2, radius/2] });
+            
+            L.marker(stat.coords, { icon }).addTo(layers.bubble)
+                .bindPopup(`<b>${stat.raw}</b><br/>Total: ${total}<br/>Ejecutado SI: ${stat.si}<br/>Ejecutado NO: ${stat.no}`);
+        });
+
+        // Ajustar vista temporalmente para obligar a renderizar tiles
+        setTimeout(() => { maps.heat.invalidateSize(); maps.bubble.invalidateSize(); }, 500);
+    }
+
+    // 10. EXPORTACIÓN
+    function exportExcel() {
+        if(filteredData.length === 0) return alert("No hay datos para exportar.");
+        const ws = XLSX.utils.json_to_sheet(filteredData.map(d => d._original));
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "PQRs");
+        XLSX.writeFile(wb, "Reporte_PQRs_Parques.xlsx");
+    }
+
+    function exportPDF() {
+        document.body.classList.add('pdf-exporting'); // Ocultar filtros/botones
+        
+        // Redimensionar gráficos para A4
+        Object.values(charts).forEach(c => {
+            if(c) c.resize({ width: 800 });
+        });
+
+        const element = document.getElementById('dashboard-container');
+        const opt = {
+            margin:       0.2,
+            filename:     'Dashboard_PQRs_Parques_2026.pdf',
+            image:        { type: 'jpeg', quality: 0.98 },
+            html2canvas:  { scale: 2, useCORS: true, logging: false },
+            jsPDF:        { unit: 'in', format: 'a4', orientation: 'landscape' }
+        };
+
+        // Dar tiempo para la animación de redimensión antes de capturar
+        setTimeout(() => {
+            html2pdf().set(opt).from(element).save().then(() => {
+                document.body.classList.remove('pdf-exporting');
+                // Restaurar tamaño normal
+                Object.values(charts).forEach(c => { if(c) c.resize(); });
+            });
+        }, 1000);
+    }
+
+</script>
+</body>
+</html>
